@@ -1,11 +1,14 @@
 // Generates split .tf files per resource type
 
-export function genNetworkingTf(state) {
-  const { scope, region1, hubCidr, subnets, firewall, firewallSku, bastion, ddos,
-    privateDns, vpnGw, erGw, vwanSku, modVersions, envs,
-    privateLinkSubnetCidr } = state;
-  const L = [];
+// ── Helper: build generic label for multiple resources of same type ──
+function buildLabel(baseLabel, index, total) {
+  if (total <= 1) return baseLabel;
+  return `${baseLabel}_${index + 1}`;
+}
 
+export function genNetworkingTf(state) {
+  const { scope, region1, hubCidr, subnets, firewall, firewallSku, bastion, ddos, privateDns, vpnGw, erGw, vwanSku, modVersions, envs, privateLinkSubnetCidr } = state;
+  const L = [];
   L.push(`# ── networking.tf ──`);
   L.push(`# VNet, subnets, peering, NSGs, Firewall, Bastion`);
   L.push(``);
@@ -33,6 +36,7 @@ export function genNetworkingTf(state) {
       }
     });
     L.push(`      }`);
+
     if (firewall) {
       L.push(``);
       L.push(`      firewall = {`);
@@ -61,8 +65,8 @@ export function genNetworkingTf(state) {
 
     if (bastion) {
       L.push(`# Azure Bastion`);
-      L.push(`resource "azurerm_bastion_host" "hub" {`);
-      L.push(`  name                = "bas-hub-\${var.location}"`);
+      L.push(`resource "azurerm_bastion_host" "bastion" {`);
+      L.push(`  name                = var.bastion_name`);
       L.push(`  location            = var.location`);
       L.push(`  resource_group_name = "rg-connectivity-\${var.location}"`);
       L.push(`  sku                 = "Standard"`);
@@ -75,7 +79,7 @@ export function genNetworkingTf(state) {
       L.push(`}`);
       L.push(``);
       L.push(`resource "azurerm_public_ip" "bastion" {`);
-      L.push(`  name                = "pip-bas-hub-\${var.location}"`);
+      L.push(`  name                = var.bastion_pip_name`);
       L.push(`  location            = var.location`);
       L.push(`  resource_group_name = "rg-connectivity-\${var.location}"`);
       L.push(`  allocation_method   = "Static"`);
@@ -86,8 +90,8 @@ export function genNetworkingTf(state) {
 
     if (ddos) {
       L.push(`# DDoS Protection Plan`);
-      L.push(`resource "azurerm_network_ddos_protection_plan" "hub" {`);
-      L.push(`  name                = "ddos-\${var.prefix}-\${var.location}"`);
+      L.push(`resource "azurerm_network_ddos_protection_plan" "ddos" {`);
+      L.push(`  name                = var.ddos_plan_name`);
       L.push(`  location            = var.location`);
       L.push(`  resource_group_name = "rg-connectivity-\${var.location}"`);
       L.push(`}`);
@@ -101,9 +105,9 @@ export function genNetworkingTf(state) {
     L.push(`  source  = "Azure/avm-ptn-virtualwan/azurerm"`);
     L.push(`  version = "${modVersions.vwan || "0.5.0"}"`);
     L.push(``);
-    L.push(`  location = var.location`);
+    L.push(`  location    = var.location`);
     L.push(`  virtual_wan = {`);
-    L.push(`    name = "vwan-\${var.prefix}-\${var.location}"`);
+    L.push(`    name = var.vwan_name`);
     L.push(`    type = "${vwanSku}"`);
     L.push(`  }`);
     L.push(`}`);
@@ -127,8 +131,10 @@ export function genNetworkingTf(state) {
     L.push(`  location            = var.location`);
     L.push(`  resource_group_name = azurerm_resource_group.spoke["networking"].name`);
     L.push(`  address_space       = var.spoke_vnet_address_space`);
+    L.push(`  dns_servers         = var.custom_dns_servers`);
     L.push(`}`);
     L.push(``);
+
     L.push(`resource "azurerm_subnet" "spoke" {`);
     L.push(`  for_each = var.spoke_subnets`);
     L.push(``);
@@ -148,6 +154,7 @@ export function genNetworkingTf(state) {
     L.push(`  }`);
     L.push(`}`);
     L.push(``);
+
     L.push(`# ── Spoke-to-Hub Peering ──`);
     L.push(`resource "azurerm_virtual_network_peering" "spoke_to_hub" {`);
     L.push(`  name                      = "peer-\${var.environment}-to-hub"`);
@@ -159,6 +166,7 @@ export function genNetworkingTf(state) {
     L.push(`  allow_virtual_network_access = true`);
     L.push(`}`);
     L.push(``);
+
     L.push(`# ── NSG per subnet ──`);
     L.push(`resource "azurerm_network_security_group" "spoke" {`);
     L.push(`  for_each = var.spoke_subnets`);
@@ -168,6 +176,7 @@ export function genNetworkingTf(state) {
     L.push(`  resource_group_name = azurerm_resource_group.spoke["networking"].name`);
     L.push(`}`);
     L.push(``);
+
     L.push(`resource "azurerm_subnet_network_security_group_association" "spoke" {`);
     L.push(`  for_each = var.spoke_subnets`);
     L.push(``);
@@ -189,15 +198,16 @@ export function genStorageTf(state) {
   L.push(`# Storage accounts`);
   L.push(``);
 
-  storages.forEach((r) => {
-    L.push(`resource "azurerm_storage_account" "${r.instanceName}" {`);
-    L.push(`  name                     = "\${var.prefix}${r.instanceName.replace(/[^a-z0-9]/g, "")}"`);
-    L.push(`  resource_group_name      = var.resource_group_name`);
-    L.push(`  location                 = var.location`);
-    L.push(`  account_tier             = "${(r.params.sku || "Standard_LRS").startsWith("Premium") ? "Premium" : "Standard"}"`);
-    L.push(`  account_replication_type = "${(r.params.sku || "Standard_LRS").replace("Standard_", "").replace("Premium_", "")}"`);
-    L.push(`  account_kind             = "${r.params.kind || "StorageV2"}"`);
-    L.push(`  is_hns_enabled           = ${r.params.hns || false}`);
+  storages.forEach((r, idx) => {
+    const label = buildLabel("storage", idx, storages.length);
+    L.push(`resource "azurerm_storage_account" "${label}" {`);
+    L.push(`  name                      = var.${label}_name`);
+    L.push(`  resource_group_name       = var.resource_group_name`);
+    L.push(`  location                  = var.location`);
+    L.push(`  account_tier              = "${(r.params.sku || "Standard_LRS").startsWith("Premium") ? "Premium" : "Standard"}"`);
+    L.push(`  account_replication_type  = "${(r.params.sku || "Standard_LRS").replace("Standard_", "").replace("Premium_", "")}"`);
+    L.push(`  account_kind              = "${r.params.kind || "StorageV2"}"`);
+    L.push(`  is_hns_enabled            = ${r.params.hns || false}`);
     L.push(`  public_network_access_enabled = ${r.params.public_access || false}`);
     L.push(``);
     L.push(`  network_rules {`);
@@ -222,16 +232,17 @@ export function genKeyvaultTf(state) {
   L.push(`data "azurerm_client_config" "current" {}`);
   L.push(``);
 
-  kvs.forEach((r) => {
-    L.push(`resource "azurerm_key_vault" "${r.instanceName}" {`);
-    L.push(`  name                = "kv-\${var.prefix}-${r.instanceName}"`);
-    L.push(`  location            = var.location`);
-    L.push(`  resource_group_name = azurerm_resource_group.spoke["security"].name`);
-    L.push(`  tenant_id           = data.azurerm_client_config.current.tenant_id`);
-    L.push(`  sku_name            = "${r.params.sku || "standard"}"`);
+  kvs.forEach((r, idx) => {
+    const label = buildLabel("keyvault", idx, kvs.length);
+    L.push(`resource "azurerm_key_vault" "${label}" {`);
+    L.push(`  name                          = var.${label}_name`);
+    L.push(`  location                      = var.location`);
+    L.push(`  resource_group_name           = azurerm_resource_group.spoke["security"].name`);
+    L.push(`  tenant_id                     = data.azurerm_client_config.current.tenant_id`);
+    L.push(`  sku_name                      = "${r.params.sku || "standard"}"`);
     L.push(``);
-    L.push(`  purge_protection_enabled    = ${r.params.purge_protection !== undefined ? r.params.purge_protection : true}`);
-    L.push(`  enable_rbac_authorization   = ${r.params.rbac_auth !== undefined ? r.params.rbac_auth : true}`);
+    L.push(`  purge_protection_enabled      = ${r.params.purge_protection !== undefined ? r.params.purge_protection : true}`);
+    L.push(`  enable_rbac_authorization     = ${r.params.rbac_auth !== undefined ? r.params.rbac_auth : true}`);
     L.push(`  public_network_access_enabled = ${r.params.public_access || false}`);
     L.push(``);
     L.push(`  network_acls {`);
@@ -252,7 +263,6 @@ export function genComputeTf(state) {
   const aks = addedResources.filter((r) => r.catalogId === "aks");
   const webContainers = addedResources.filter((r) => r.catalogId === "webapp_container");
   const funcs = addedResources.filter((r) => r.catalogId === "funcapp");
-
   const all = [...apps, ...vms, ...aks, ...webContainers, ...funcs];
   if (all.length === 0) return null;
 
@@ -261,8 +271,9 @@ export function genComputeTf(state) {
   L.push(`# App Service, VMs, AKS, Functions`);
   L.push(``);
 
-  // App Services
-  apps.forEach((r) => {
+  // ── App Services ──
+  apps.forEach((r, idx) => {
+    const label = buildLabel("appservice", idx, apps.length);
     const os = r.params.os || "windows";
     const osType = os === "windows" ? "Windows" : "Linux";
     const resourceType = os === "windows" ? "azurerm_windows_web_app" : "azurerm_linux_web_app";
@@ -271,7 +282,6 @@ export function genComputeTf(state) {
     const skuRaw = r.params.sku || "B1|Basic B1";
     const skuName = skuRaw.includes("|") ? skuRaw.split("|")[0] : skuRaw;
     const planMode = r.params.plan_mode || "Create new";
-    const region = r.params.region || "var.location";
     const regionRef = r.params.region ? `"${r.params.region}"` : "var.location";
 
     // Runtime mapping
@@ -283,7 +293,7 @@ export function genComputeTf(state) {
       "Java 21": { win: { stack: "java", ver: "21" }, linux: { ver: "21" } },
       "Java 17": { win: { stack: "java", ver: "17" }, linux: { ver: "17" } },
       "Java 11": { win: { stack: "java", ver: "11" }, linux: { ver: "11" } },
-      "Java 8":  { win: { stack: "java", ver: "1.8" }, linux: { ver: "8" } },
+      "Java 8": { win: { stack: "java", ver: "1.8" }, linux: { ver: "8" } },
       "Node 24 LTS": { win: { stack: "node", ver: "~24" }, linux: { ver: "24-lts" } },
       "Node 22 LTS": { win: { stack: "node", ver: "~22" }, linux: { ver: "22-lts" } },
       "Node 20 LTS": { win: { stack: "node", ver: "~20" }, linux: { ver: "20-lts" } },
@@ -297,8 +307,8 @@ export function genComputeTf(state) {
     // App Service Plan
     if (planMode === "Create new") {
       L.push(`# ── App Service Plan ──`);
-      L.push(`resource "azurerm_service_plan" "${r.instanceName}_plan" {`);
-      L.push(`  name                = "${r.params.plan_name || "asp-" + r.instanceName}"`);
+      L.push(`resource "azurerm_service_plan" "${label}_plan" {`);
+      L.push(`  name                = var.${label}_plan_name`);
       L.push(`  location            = ${regionRef}`);
       L.push(`  resource_group_name = azurerm_resource_group.spoke["compute"].name`);
       L.push(`  os_type             = "${osType}"`);
@@ -315,14 +325,14 @@ export function genComputeTf(state) {
     if (publish === "Container") {
       L.push(`# Publish: Container`);
     }
-    L.push(`resource "${resourceType}" "${r.instanceName}" {`);
-    L.push(`  name                = "webapp-\${var.prefix}-${r.instanceName}"`);
+    L.push(`resource "${resourceType}" "${label}" {`);
+    L.push(`  name                = var.${label}_name`);
     L.push(`  location            = ${regionRef}`);
     L.push(`  resource_group_name = azurerm_resource_group.spoke["compute"].name`);
     if (planMode === "Create new") {
-      L.push(`  service_plan_id     = azurerm_service_plan.${r.instanceName}_plan.id`);
+      L.push(`  service_plan_id    = azurerm_service_plan.${label}_plan.id`);
     } else {
-      L.push(`  service_plan_id     = "${r.params.plan_name || "<existing-plan-resource-id>"}"`);
+      L.push(`  service_plan_id    = "${r.params.plan_name || "<existing-plan-resource-id>"}"`);
     }
     L.push(``);
     L.push(`  https_only                    = ${r.params.https_only !== undefined ? r.params.https_only : true}`);
@@ -343,7 +353,6 @@ export function genComputeTf(state) {
     L.push(`  site_config {`);
     L.push(`    http2_enabled = ${r.params.http2 || false}`);
 
-    // Application stack
     if (runtime !== "none" && publish === "Code") {
       const rm = RUNTIME_MAP[runtime];
       if (rm) {
@@ -352,55 +361,34 @@ export function genComputeTf(state) {
           L.push(``);
           L.push(`    application_stack {`);
           if (os === "windows") {
-            if (osRm.stack === "dotnet") {
-              L.push(`      current_stack  = "dotnet"`);
-              L.push(`      dotnet_version = "${osRm.ver}"`);
-            } else if (osRm.stack === "aspnet") {
-              L.push(`      current_stack  = "dotnet"`);
-              L.push(`      dotnet_version = "${osRm.ver}"`);
-            } else if (osRm.stack === "node") {
-              L.push(`      current_stack = "node"`);
-              L.push(`      node_version  = "${osRm.ver}"`);
-            } else if (osRm.stack === "java") {
-              L.push(`      current_stack = "java"`);
-              L.push(`      java_version  = "${osRm.ver}"`);
-            } else if (osRm.stack === "php") {
-              L.push(`      current_stack = "php"`);
-              L.push(`      php_version   = "${osRm.ver}"`);
-            }
+            if (osRm.stack === "dotnet") { L.push(`      current_stack = "dotnet"`); L.push(`      dotnet_version = "${osRm.ver}"`); }
+            else if (osRm.stack === "aspnet") { L.push(`      current_stack = "dotnet"`); L.push(`      dotnet_version = "${osRm.ver}"`); }
+            else if (osRm.stack === "node") { L.push(`      current_stack = "node"`); L.push(`      node_version = "${osRm.ver}"`); }
+            else if (osRm.stack === "java") { L.push(`      current_stack = "java"`); L.push(`      java_version = "${osRm.ver}"`); }
+            else if (osRm.stack === "php") { L.push(`      current_stack = "php"`); L.push(`      php_version = "${osRm.ver}"`); }
           } else {
-            // Linux
-            if (runtime.startsWith(".NET") || runtime.startsWith("ASP")) {
-              L.push(`      dotnet_version = "${osRm.ver}"`);
-            } else if (runtime.startsWith("Node")) {
-              L.push(`      node_version   = "${osRm.ver}"`);
-            } else if (runtime.startsWith("Java")) {
-              L.push(`      java_version   = "${osRm.ver}"`);
-            } else if (runtime.startsWith("PHP")) {
-              L.push(`      php_version    = "${osRm.ver}"`);
-            } else if (runtime.startsWith("Python")) {
-              L.push(`      python_version = "${osRm.ver}"`);
-            }
+            if (runtime.startsWith(".NET") || runtime.startsWith("ASP")) { L.push(`      dotnet_version = "${osRm.ver}"`); }
+            else if (runtime.startsWith("Node")) { L.push(`      node_version = "${osRm.ver}"`); }
+            else if (runtime.startsWith("Java")) { L.push(`      java_version = "${osRm.ver}"`); }
+            else if (runtime.startsWith("PHP")) { L.push(`      php_version = "${osRm.ver}"`); }
+            else if (runtime.startsWith("Python")) { L.push(`      python_version = "${osRm.ver}"`); }
           }
           L.push(`    }`);
         }
       }
     }
-
     if (publish === "Container") {
       L.push(``);
       L.push(`    # Container settings — configure after deployment`);
       L.push(`    # application_stack {`);
-      L.push(`    #   docker_image_name   = "<image:tag>"`);
+      L.push(`    #   docker_image_name  = "<image:tag>"`);
       L.push(`    #   docker_registry_url = "https://<registry>.azurecr.io"`);
       L.push(`    # }`);
     }
-
     if (r.params.outbound_vnet) {
       L.push(``);
       L.push(`    vnet_route_all_enabled = true`);
     }
-
     L.push(`  }`);
 
     // VNet integration
@@ -408,19 +396,19 @@ export function genComputeTf(state) {
       L.push(``);
       L.push(`  virtual_network_subnet_id = azurerm_subnet.spoke["${r.params.outbound_subnet}"].id`);
     }
-
     L.push(`}`);
     L.push(``);
   });
 
-  // VMs
-  vms.forEach((r) => {
+  // ── VMs ──
+  vms.forEach((r, idx) => {
+    const label = buildLabel("vm", idx, vms.length);
     const os = r.params.os || "linux";
     const resType = os === "linux" ? "azurerm_linux_virtual_machine" : "azurerm_windows_virtual_machine";
 
     L.push(`# ── NIC ──`);
-    L.push(`resource "azurerm_network_interface" "${r.instanceName}_nic" {`);
-    L.push(`  name                = "nic-\${var.prefix}-${r.instanceName}"`);
+    L.push(`resource "azurerm_network_interface" "${label}_nic" {`);
+    L.push(`  name                = var.${label}_nic_name`);
     L.push(`  location            = var.location`);
     L.push(`  resource_group_name = azurerm_resource_group.spoke["compute"].name`);
     L.push(``);
@@ -433,14 +421,14 @@ export function genComputeTf(state) {
     L.push(``);
 
     L.push(`# ── VM (${resType}) ──`);
-    L.push(`resource "${resType}" "${r.instanceName}" {`);
-    L.push(`  name                = "vm-\${var.prefix}-${r.instanceName}"`);
+    L.push(`resource "${resType}" "${label}" {`);
+    L.push(`  name                = var.${label}_name`);
     L.push(`  location            = var.location`);
     L.push(`  resource_group_name = azurerm_resource_group.spoke["compute"].name`);
     L.push(`  size                = "${r.params.size || "Standard_D2s_v5"}"`);
     L.push(`  admin_username      = "azureadmin"`);
     L.push(``);
-    L.push(`  network_interface_ids = [azurerm_network_interface.${r.instanceName}_nic.id]`);
+    L.push(`  network_interface_ids = [azurerm_network_interface.${label}_nic.id]`);
     L.push(``);
     L.push(`  os_disk {`);
     L.push(`    caching              = "ReadWrite"`);
@@ -468,14 +456,15 @@ export function genComputeTf(state) {
     L.push(``);
   });
 
-  // AKS
-  aks.forEach((r) => {
+  // ── AKS ──
+  aks.forEach((r, idx) => {
+    const label = buildLabel("aks", idx, aks.length);
     L.push(`# ── AKS Cluster ──`);
-    L.push(`resource "azurerm_kubernetes_cluster" "${r.instanceName}" {`);
-    L.push(`  name                = "aks-\${var.prefix}-${r.instanceName}"`);
+    L.push(`resource "azurerm_kubernetes_cluster" "${label}" {`);
+    L.push(`  name                = var.${label}_name`);
     L.push(`  location            = var.location`);
     L.push(`  resource_group_name = azurerm_resource_group.spoke["compute"].name`);
-    L.push(`  dns_prefix          = "${r.instanceName}"`);
+    L.push(`  dns_prefix          = var.${label}_dns_prefix`);
     L.push(`  sku_tier            = "${r.params.tier || "Standard"}"`);
     L.push(``);
     L.push(`  default_node_pool {`);
@@ -534,6 +523,20 @@ export function genPrivateEndpointsTf(state) {
     namespace: "privatelink.servicebus.windows.net",
   };
 
+  // Build label mapping: count resources per catalogId to get generic labels
+  const countByCatalog = {};
+  const indexByCatalog = {};
+  addedResources.forEach((r) => {
+    countByCatalog[r.catalogId] = (countByCatalog[r.catalogId] || 0) + 1;
+  });
+  const labelMap = {};
+  addedResources.forEach((r) => {
+    if (!indexByCatalog[r.catalogId]) indexByCatalog[r.catalogId] = 0;
+    const idx = indexByCatalog[r.catalogId]++;
+    const total = countByCatalog[r.catalogId];
+    labelMap[r.instanceName] = buildLabel(r.catalogId, idx, total);
+  });
+
   const L = [];
   L.push(`# ── privateendpoints.tf ──`);
   L.push(`# Private endpoints and DNS zone groups`);
@@ -560,34 +563,35 @@ export function genPrivateEndpointsTf(state) {
     });
   }
 
-  // Private endpoints
-  peEntries.forEach((pe) => {
-    const peName = `pe-${pe.instanceName}-${pe.subresource}`;
+  // Private endpoints — use generic labels for resource references
+  peEntries.forEach((pe, idx) => {
+    const peLabel = `pe_${labelMap[pe.instanceName] || pe.catalogId}_${pe.subresource}`;
     const dnsZone = DNS_ZONES[pe.subresource];
     const safeDnsName = dnsZone ? dnsZone.replace(/\./g, "-") : null;
+    const resLabel = labelMap[pe.instanceName] || pe.catalogId;
 
-    // Map catalog ID to terraform resource reference
     const resourceRefs = {
-      storage: `azurerm_storage_account.${pe.instanceName}.id`,
-      keyvault: `azurerm_key_vault.${pe.instanceName}.id`,
-      appservice: `azurerm_windows_web_app.${pe.instanceName}.id`,
-      sql: `azurerm_mssql_server.${pe.instanceName}.id`,
-      psql: `azurerm_postgresql_flexible_server.${pe.instanceName}.id`,
-      acr: `azurerm_container_registry.${pe.instanceName}.id`,
+      storage: `azurerm_storage_account.${resLabel}.id`,
+      keyvault: `azurerm_key_vault.${resLabel}.id`,
+      appservice: `azurerm_windows_web_app.${resLabel}.id`,
+      sql: `azurerm_mssql_server.${resLabel}.id`,
+      psql: `azurerm_postgresql_flexible_server.${resLabel}.id`,
+      acr: `azurerm_container_registry.${resLabel}.id`,
     };
 
-    L.push(`resource "azurerm_private_endpoint" "${peName}" {`);
-    L.push(`  name                = "${peName}"`);
+    L.push(`resource "azurerm_private_endpoint" "${peLabel}" {`);
+    L.push(`  name                = var.${peLabel}_name`);
     L.push(`  location            = var.location`);
     L.push(`  resource_group_name = var.resource_group_name`);
     L.push(`  subnet_id           = azurerm_subnet.spoke["snet-privateendpoints"].id`);
     L.push(``);
     L.push(`  private_service_connection {`);
-    L.push(`    name                           = "${peName}-conn"`);
+    L.push(`    name                           = "\${var.${peLabel}_name}-conn"`);
     L.push(`    private_connection_resource_id  = ${resourceRefs[pe.catalogId] || `"<resource-id>"`}`);
     L.push(`    subresource_names              = ["${pe.subresource}"]`);
     L.push(`    is_manual_connection           = false`);
     L.push(`  }`);
+
     if (privateDns && safeDnsName) {
       L.push(``);
       L.push(`  private_dns_zone_group {`);
@@ -616,10 +620,10 @@ export function genMonitoringTf(state) {
     L.push(`  source  = "Azure/avm-ptn-management-alz/azurerm"`);
     L.push(`  version = "${modVersions.mgmt || "0.4.0"}"`);
     L.push(``);
-    L.push(`  location                    = var.location`);
-    L.push(`  resource_group_name         = "rg-management-\${var.location}"`);
-    L.push(`  log_analytics_workspace_name = "law-\${var.prefix}-\${var.location}"`);
-    L.push(`  automation_account_name      = "aa-\${var.prefix}-\${var.location}"`);
+    L.push(`  location                                  = var.location`);
+    L.push(`  resource_group_name                       = "rg-management-\${var.location}"`);
+    L.push(`  log_analytics_workspace_name              = "law-\${var.prefix}-\${var.location}"`);
+    L.push(`  automation_account_name                   = "aa-\${var.prefix}-\${var.location}"`);
     L.push(``);
     L.push(`  log_analytics_workspace_retention_in_days = var.log_retention_days`);
     L.push(`}`);
@@ -636,7 +640,7 @@ export function genMonitoringTf(state) {
 }
 
 export function genVariablesTf(state) {
-  const { scope, region1, prefix } = state;
+  const { scope, region1, prefix, addedResources } = state;
   const L = [];
   L.push(`# ── variables.tf ──`);
   L.push(``);
@@ -696,6 +700,12 @@ export function genVariablesTf(state) {
     L.push(`  default     = ""`);
     L.push(`}`);
     L.push(``);
+    L.push(`variable "custom_dns_servers" {`);
+    L.push(`  description = "Custom DNS server IPs (e.g. hub Firewall or DNS Private Resolver inbound IP)"`);
+    L.push(`  type        = list(string)`);
+    L.push(`  default     = []`);
+    L.push(`}`);
+    L.push(``);
     L.push(`variable "log_retention_days" {`);
     L.push(`  description = "Log Analytics retention in days"`);
     L.push(`  type        = number`);
@@ -720,6 +730,99 @@ export function genVariablesTf(state) {
     L.push(`  default     = {}`);
     L.push(`}`);
     L.push(``);
+  }
+
+  // ── Resource name variables (driven from tfvars) ──
+  if (addedResources && addedResources.length > 0) {
+    L.push(`# ── Resource Names (provided via tfvars) ──`);
+    L.push(``);
+
+    // Count per catalogId for label generation
+    const countByCatalog = {};
+    addedResources.forEach((r) => {
+      countByCatalog[r.catalogId] = (countByCatalog[r.catalogId] || 0) + 1;
+    });
+    const indexByCatalog = {};
+
+    // Catalog IDs that have companion service plans
+    const planCatalogIds = ["appservice", "webapp_container", "funcapp"];
+
+    addedResources.forEach((r) => {
+      if (!indexByCatalog[r.catalogId]) indexByCatalog[r.catalogId] = 0;
+      const idx = indexByCatalog[r.catalogId]++;
+      const total = countByCatalog[r.catalogId];
+      const label = buildLabel(r.catalogId, idx, total);
+
+      L.push(`variable "${label}_name" {`);
+      L.push(`  description = "Name for ${r.name} resource"`);
+      L.push(`  type        = string`);
+      L.push(`}`);
+      L.push(``);
+
+      // Companion plan name variable for app service types
+      if (planCatalogIds.includes(r.catalogId)) {
+        L.push(`variable "${label}_plan_name" {`);
+        L.push(`  description = "Name for ${r.name} service plan"`);
+        L.push(`  type        = string`);
+        L.push(`}`);
+        L.push(``);
+      }
+
+      // NIC name variable for VMs
+      if (r.catalogId === "vm") {
+        L.push(`variable "${label}_nic_name" {`);
+        L.push(`  description = "Name for ${r.name} network interface"`);
+        L.push(`  type        = string`);
+        L.push(`}`);
+        L.push(``);
+      }
+
+      // AKS dns_prefix variable
+      if (r.catalogId === "aks") {
+        L.push(`variable "${label}_dns_prefix" {`);
+        L.push(`  description = "DNS prefix for ${r.name} AKS cluster"`);
+        L.push(`  type        = string`);
+        L.push(`}`);
+        L.push(``);
+      }
+    });
+
+    // ── Private Endpoint name variables ──
+    if (state.privateEndpointsAuto) {
+      const peVars = [];
+      const peCountByCatalog = {};
+      addedResources.forEach((r) => {
+        peCountByCatalog[r.catalogId] = (peCountByCatalog[r.catalogId] || 0) + 1;
+      });
+      const peIndexByCatalog = {};
+
+      addedResources.forEach((r) => {
+        if (!peIndexByCatalog[r.catalogId]) peIndexByCatalog[r.catalogId] = 0;
+        const idx = peIndexByCatalog[r.catalogId]++;
+        const total = peCountByCatalog[r.catalogId];
+        const resLabel = buildLabel(r.catalogId, idx, total);
+
+        Object.entries(r.params).forEach(([key, val]) => {
+          if (key.startsWith("pe_") && val === true) {
+            const subresource = key.replace("pe_", "");
+            const peLabel = `pe_${resLabel}_${subresource}`;
+            peVars.push({ peLabel, resName: r.name, subresource });
+          }
+        });
+      });
+
+      if (peVars.length > 0) {
+        L.push(`# ── Private Endpoint Names (provided via tfvars) ──`);
+        L.push(``);
+        peVars.forEach((pe) => {
+          L.push(`variable "${pe.peLabel}_name" {`);
+          L.push(`  description = "Name for ${pe.resName} ${pe.subresource} private endpoint"`);
+          L.push(`  type        = string`);
+          L.push(`}`);
+          L.push(``);
+        });
+      }
+    }
   }
 
   return L.join("\n");

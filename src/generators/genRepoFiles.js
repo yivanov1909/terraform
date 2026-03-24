@@ -17,9 +17,9 @@ export function genMainTf(state) {
     L.push(`  source  = "Azure/avm-ptn-alz/azurerm"`);
     L.push(`  version = "${modVersions.alz || "0.12.0"}"`);
     L.push(``);
-    L.push(`  architecture_name  = "alz"`);
-    L.push(`  location           = var.location`);
-    L.push(`  parent_resource_id = data.azapi_client_config.current.tenant_id`);
+    L.push(`  architecture_name    = "alz"`);
+    L.push(`  location             = var.location`);
+    L.push(`  parent_resource_id   = data.azapi_client_config.current.tenant_id`);
     L.push(``);
     L.push(`  subscription_placement = var.subscription_placement`);
     L.push(`}`);
@@ -32,10 +32,10 @@ export function genMainTf(state) {
     L.push(`  source  = "Azure/avm-ptn-management-alz/azurerm"`);
     L.push(`  version = "${modVersions.mgmt || "0.4.0"}"`);
     L.push(``);
-    L.push(`  location                            = var.location`);
-    L.push(`  log_analytics_workspace_name         = "law-\${var.prefix}-\${var.location}"`);
-    L.push(`  resource_group_name                  = "rg-management-\${var.location}"`);
-    L.push(`  automation_account_name              = "aa-\${var.prefix}-\${var.location}"`);
+    L.push(`  location                    = var.location`);
+    L.push(`  log_analytics_workspace_name = "law-\${var.prefix}-\${var.location}"`);
+    L.push(`  resource_group_name          = "rg-management-\${var.location}"`);
+    L.push(`  automation_account_name      = "aa-\${var.prefix}-\${var.location}"`);
     L.push(`}`);
     L.push(``);
   }
@@ -56,8 +56,8 @@ export function genMainTf(state) {
       L.push(`  source  = "Azure/avm-ptn-vnetgateway/azurerm"`);
       L.push(`  version = "${modVersions.vnetgw || "0.6.0"}"`);
       L.push(``);
-      L.push(`  location            = var.location`);
-      L.push(`  virtual_network_id  = module.avm_ptn_hubnetworking.virtual_networks["primary"].id`);
+      L.push(`  location           = var.location`);
+      L.push(`  virtual_network_id = module.avm_ptn_hubnetworking.virtual_networks["primary"].id`);
       L.push(`}`);
       L.push(``);
     }
@@ -113,6 +113,7 @@ export function genVariablesTf(state) {
   L.push(`  default = {}`);
   L.push(`}`);
   L.push(``);
+
   if (state.scope.hub) {
     L.push(`variable "hub_virtual_networks" {`);
     L.push(`  description = "Hub virtual network configuration"`);
@@ -121,6 +122,7 @@ export function genVariablesTf(state) {
     L.push(`}`);
     L.push(``);
   }
+
   if (state.scope.vwan) {
     L.push(`variable "virtual_wan" {`);
     L.push(`  description = "Virtual WAN configuration"`);
@@ -129,11 +131,13 @@ export function genVariablesTf(state) {
     L.push(`}`);
     L.push(``);
   }
+
   return L.join("\n");
 }
 
 export function genOutputsTf(state) {
   const L = [];
+
   if (state.scope.mgmtGroups) {
     L.push(`output "management_group_ids" {`);
     L.push(`  description = "Map of management group IDs"`);
@@ -141,6 +145,7 @@ export function genOutputsTf(state) {
     L.push(`}`);
     L.push(``);
   }
+
   if (state.scope.hub) {
     L.push(`output "hub_vnet_ids" {`);
     L.push(`  description = "Hub virtual network resource IDs"`);
@@ -148,15 +153,18 @@ export function genOutputsTf(state) {
     L.push(`}`);
     L.push(``);
   }
+
   if (L.length === 0) {
     L.push(`# No outputs configured — add as needed`);
   }
+
   return L.join("\n");
 }
 
 export function genPipeline(state) {
   const { envs } = state;
   const L = [];
+
   L.push(`# Azure DevOps Pipeline — ALZ Terraform`);
   L.push(`trigger:`);
   L.push(`  branches:`);
@@ -235,6 +243,7 @@ export function genPipeline(state) {
 export function genReadme(state) {
   const { org, prefix, region1, region2, scope, envs, addedResources } = state;
   const L = [];
+
   L.push(`# Azure Landing Zone — ${org || "Organization"}`);
   L.push(``);
   L.push(`## Overview`);
@@ -243,6 +252,7 @@ export function genReadme(state) {
   L.push(``);
   L.push(`## Deployment Scope`);
   L.push(``);
+
   const items = [];
   if (scope.mgmtGroups) items.push("Management groups & policies");
   if (scope.management) items.push("Management subscription (Log Analytics, Automation)");
@@ -252,6 +262,7 @@ export function genReadme(state) {
   if (scope.spokes) items.push(`Spoke environments: ${envs.map((e) => e.label).join(", ")}`);
   items.forEach((i) => L.push(`- ${i}`));
   L.push(``);
+
   L.push(`## Configuration`);
   L.push(``);
   L.push(`| Setting | Value |`);
@@ -262,6 +273,17 @@ export function genReadme(state) {
   L.push(`| Environments | ${envs.map((e) => `\`${e.name}\``).join(", ")} |`);
   if (addedResources.length) L.push(`| Additional resources | ${addedResources.map((r) => r.name).join(", ")} |`);
   L.push(``);
+
+  L.push(`## Naming Convention`);
+  L.push(``);
+  L.push(`Resource names are **not hardcoded** in the Terraform resource blocks.`);
+  L.push(`Instead, each resource uses a generic label (e.g. \`"storage"\`, \`"keyvault"\`) and`);
+  L.push(`the actual name is provided via the \`.tfvars\` files per environment.`);
+  L.push(``);
+  L.push(`This allows the same Terraform code to deploy differently-named resources`);
+  L.push(`across dev, test, and production environments.`);
+  L.push(``);
+
   L.push(`## Files`);
   L.push(``);
   L.push(`| File | Purpose |`);
@@ -277,12 +299,14 @@ export function genReadme(state) {
   L.push(`## Deployment`);
   L.push(``);
   L.push(`See \`docs/deployment-runbook.md\` for step-by-step instructions.`);
+
   return L.join("\n");
 }
 
 export function genRunbook(state) {
   const { spnName, wifEnabled, adoOrg, adoProject, stateRg, stateName, stateContainer, region1 } = state;
   const L = [];
+
   L.push(`# Deployment Runbook`);
   L.push(``);
   L.push(`## Prerequisites`);
@@ -291,6 +315,7 @@ export function genRunbook(state) {
   L.push(`2. Terraform >= ${state.tfVersion} installed`);
   L.push(`3. Azure DevOps project: \`${adoOrg || "{org}"}/${adoProject || "{project}"}\``);
   L.push(``);
+
   L.push(`## Step 1: Create State Storage`);
   L.push(``);
   L.push("```bash");
@@ -299,6 +324,7 @@ export function genRunbook(state) {
   L.push(`az storage container create --name ${stateContainer} --account-name ${stateName}`);
   L.push("```");
   L.push(``);
+
   L.push(`## Step 2: Create Service Principal`);
   L.push(``);
   L.push("```bash");
@@ -306,6 +332,7 @@ export function genRunbook(state) {
   L.push(`az ad sp create --id <app-id>`);
   L.push("```");
   L.push(``);
+
   if (wifEnabled) {
     L.push(`## Step 3: Configure Workload Identity Federation`);
     L.push(``);
@@ -315,6 +342,7 @@ export function genRunbook(state) {
     L.push(`- Audience: \`api://AzureADTokenExchange\``);
     L.push(``);
   }
+
   L.push(`## Step ${wifEnabled ? "4" : "3"}: Assign Permissions`);
   L.push(``);
   L.push("```bash");
@@ -322,17 +350,20 @@ export function genRunbook(state) {
   L.push(`az role assignment create --assignee <spn-object-id> --role "Storage Blob Data Contributor" --scope /subscriptions/<sub-id>/resourceGroups/${stateRg}/providers/Microsoft.Storage/storageAccounts/${stateName}`);
   L.push("```");
   L.push(``);
+
   L.push(`## Step ${wifEnabled ? "5" : "4"}: Run Pipeline`);
   L.push(``);
   L.push(`1. Push this repository to Azure DevOps`);
   L.push(`2. Create a service connection named \`sc-azure-landing-zone\``);
   L.push(`3. Run the pipeline — it will plan and apply platform first, then each spoke`);
+
   return L.join("\n");
 }
 
 export function genModuleDeps(state) {
   const { scope, privateDns } = state;
   const L = [];
+
   L.push(`# Module Dependencies`);
   L.push(``);
   L.push(`## Dependency Graph`);
@@ -353,6 +384,7 @@ export function genModuleDeps(state) {
   L.push(`3. Hub/vWAN networking`);
   L.push(`4. Gateways & DNS zones`);
   L.push(`5. Spoke landing zones (per environment)`);
+
   return L.join("\n");
 }
 

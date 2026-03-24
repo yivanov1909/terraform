@@ -91,10 +91,27 @@ function EnvCard({ env, index, total, onUpdate, onRemove }) {
             <input value={env.cidr} onChange={(e) => set("cidr", e.target.value)} style={{ fontSize: 12, height: 28, fontFamily: "monospace" }} />
           </div>
           <div style={{ gridColumn: "1 / -1" }}>
-            <div style={{ fontSize: 11, color: "#888", marginBottom: 2 }}>Hub VNet resource ID</div>
-            <input value={env.hubVnetId || ""} onChange={(e) => set("hubVnetId", e.target.value)} placeholder="/subscriptions/.../virtualNetworks/..." style={{ fontSize: 10, height: 28, fontFamily: "monospace" }} />
-          </div>
+          <div style={{ fontSize: 11, color: "#888", marginBottom: 2 }}>Hub VNet resource ID</div>
+          <input
+            value={env.hubVnetId || ""}
+            onChange={(e) => set("hubVnetId", e.target.value)}
+            placeholder="/subscriptions/.../virtualNetworks/..."
+            style={{ fontSize: 10, height: 28, fontFamily: "monospace" }}
+          />
         </div>
+        <div style={{ gridColumn: "1 / -1" }}>
+          <div style={{ fontSize: 11, color: "#888", marginBottom: 2 }}>
+            Custom DNS servers
+            <span style={{ color: "#aaa", fontWeight: 400 }}> (comma-separated IPs, e.g. hub Firewall or DNS Resolver)</span>
+          </div>
+          <input
+            value={env.customDnsServers || ""}
+            onChange={(e) => set("customDnsServers", e.target.value)}
+            placeholder="10.0.0.4, 10.0.0.5"
+            style={{ fontSize: 12, height: 28, fontFamily: "monospace" }}
+          />
+        </div>
+      </div>
 
         <div style={{ fontSize: 12, fontWeight: 500, marginBottom: 4 }}>Subnets</div>
         <div style={{ fontSize: 10, color: "#aaa", marginBottom: 6 }}>Name, CIDR, and optional delegation for VNet integration.</div>
@@ -247,6 +264,7 @@ export default function Step7Envs() {
           { name: "snet-privateendpoints", cidr: `10.${idx}.3.0/24`, delegation: "" },
         ],
         hubVnetId: "",
+        customDnsServers: "",
         resourceGroups: [
           { key: "networking", name: `rg-networking-${nm}-001` },
           { key: "data", name: `rg-data-${nm}-001` },
